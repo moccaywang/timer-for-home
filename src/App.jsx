@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Home, PlusCircle, History, Settings, CheckCircle2, Moon, Camera, Pencil } from 'lucide-react';
-import { getChores, addChore, updateChore, DEFAULT_CHORES, addLog, snoozeChore, getLogs, deleteChore } from './lib/db';
+import { getChores, addChore, updateChore, addLog, snoozeChore, getLogs, deleteChore, getSuggestions, addSuggestion, deleteSuggestion, updateSuggestion } from './lib/db';
 import { differenceInDays, isBefore, startOfDay, format } from 'date-fns';
 
 function App() {
@@ -208,6 +208,11 @@ function AddChore({ onBack, onAdded }) {
   const [days, setDays] = useState(14);
   const [category, setCategory] = useState('未分類');
   const [assignee, setAssignee] = useState('全家');
+  const [suggestions, setSuggestions] = useState([]);
+
+  useEffect(() => {
+    getSuggestions().then(setSuggestions);
+  }, []);
 
   const categories = ['客廳', '臥室', '廚房', '浴室', '陽台', '其他', '未分類'];
 
@@ -232,7 +237,7 @@ function AddChore({ onBack, onAdded }) {
       <div className="card mb-4">
         <h2 className="text-lg font-bold mb-4">從建議清單新增</h2>
         <div className="flex" style={{ flexWrap: 'wrap', gap: '8px' }}>
-          {DEFAULT_CHORES.map(def => (
+          {suggestions.map(def => (
             <button 
               key={def.id} 
               onClick={() => handleAddDefault(def)}
@@ -276,23 +281,26 @@ function EditChore({ chore, onBack, onSaved }) {
   const [days, setDays] = useState(chore.frequencyDays);
   const [category, setCategory] = useState(chore.category || '未分類');
   const [assignee, setAssignee] = useState(chore.assignee || '全家');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const categories = ['客廳', '臥室', '廚房', '浴室', '陽台', '其他', '未分類'];
 
   const handleSave = async (e) => {
     e.preventDefault();
     if (!name) return;
-    await updateChore(chore.id, { name, category, frequencyDays: days, assignee });
+    await updateChore(chore.id, { name, category, frequencyDays: Number(days), assignee });
     onSaved();
     onBack();
   };
 
   const handleDelete = async () => {
-    if (window.confirm('確定要刪除這項家事嗎？刪除後無法恢復喔！')) {
-      await deleteChore(chore.id);
-      onSaved();
-      onBack();
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
     }
+    await deleteChore(chore.id);
+    onSaved();
+    onBack();
   };
 
   return (
@@ -321,7 +329,7 @@ function EditChore({ chore, onBack, onSaved }) {
         </div>
         <button type="submit" className="btn-primary w-full mb-4">儲存修改</button>
         <button type="button" onClick={handleDelete} className="w-full text-danger font-bold" style={{ padding: '12px', background: 'transparent' }}>
-          刪除此家事
+          {confirmDelete ? '確定刪除 (點擊確認)' : '刪除此家事'}
         </button>
       </form>
     </div>
@@ -458,6 +466,48 @@ function HistoryView({ chores }) {
 }
 
 function SettingsView({ fontSize, setFontSize }) {
+  const [suggestions, setSuggestions] = useState([]);
+  const [newName, setNewName] = useState('');
+  const [newDays, setNewDays] = useState(14);
+  const [newCategory, setNewCategory] = useState('未分類');
+  const [editId, setEditId] = useState(null);
+  const categories = ['客廳', '臥室', '廚房', '浴室', '陽台', '其他', '未分類'];
+
+  useEffect(() => {
+    loadSuggestions();
+  }, []);
+
+  const loadSuggestions = async () => {
+    const data = await getSuggestions();
+    setSuggestions(data);
+  };
+
+  const handleAddOrUpdateSuggestion = async (e) => {
+    e.preventDefault();
+    if (!newName) return;
+    if (editId) {
+      await updateSuggestion(editId, { name: newName, category: newCategory, frequencyDays: newDays });
+      setEditId(null);
+    } else {
+      await addSuggestion({ name: newName, category: newCategory, frequencyDays: newDays });
+    }
+    setNewName('');
+    setNewDays(14);
+    await loadSuggestions();
+  };
+
+  const handleEditClick = (def) => {
+    setEditId(def.id);
+    setNewName(def.name);
+    setNewDays(def.frequencyDays);
+    setNewCategory(def.category || '未分類');
+  };
+
+  const handleDeleteSuggestion = async (id) => {
+    await deleteSuggestion(id);
+    await loadSuggestions();
+  };
+
   return (
     <div className="animate-fade-in card">
       <h2 className="text-xl font-bold mb-6">設定</h2>
@@ -487,6 +537,43 @@ function SettingsView({ fontSize, setFontSize }) {
           >
             大 (Large)
           </button>
+        </div>
+      </div>
+
+      <div className="mb-6">
+        <label className="text-sm font-bold mb-2 block">編輯家事建議清單</label>
+        <p className="text-sm text-muted mb-4">這裡的項目會出現在新增家事時的「建議清單」中。</p>
+        
+        <form onSubmit={handleAddOrUpdateSuggestion} className="glass p-4 mb-4" style={{ borderRadius: 'var(--radius-md)', border: editId ? '1px solid var(--primary)' : '' }}>
+          <div className="flex gap-2 mb-2">
+            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="名稱 (如：洗地毯)" required style={{ flex: 1 }} />
+            <input type="number" value={newDays} onChange={e => setNewDays(e.target.value)} min="1" placeholder="天數" required style={{ width: '80px' }} />
+          </div>
+          <div className="flex gap-2">
+            <select value={newCategory} onChange={e => setNewCategory(e.target.value)} style={{ flex: 1 }}>
+              {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+            </select>
+            {editId && (
+              <button type="button" onClick={() => { setEditId(null); setNewName(''); setNewDays(14); }} style={{ padding: '8px 12px', borderRadius: 'var(--radius-full)' }}>取消</button>
+            )}
+            <button type="submit" className="btn-primary" style={{ padding: '8px 16px' }}>{editId ? '更新' : '新增'}</button>
+          </div>
+        </form>
+
+        <div className="flex" style={{ flexDirection: 'column', gap: '8px' }}>
+          {suggestions.map(def => (
+            <div key={def.id} className="flex items-center justify-between p-2" style={{ borderBottom: '1px solid rgba(100,116,139,0.2)' }}>
+              <div>
+                <span className="font-bold">{def.name}</span>
+                <span className="text-sm text-muted ml-2">{def.frequencyDays}天</span>
+                <span className="text-sm text-muted ml-2">[{def.category || '未分類'}]</span>
+              </div>
+              <div>
+                <button onClick={() => handleEditClick(def)} className="text-primary text-sm mr-4">編輯</button>
+                <button onClick={() => handleDeleteSuggestion(def.id)} className="text-danger text-sm">刪除</button>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
